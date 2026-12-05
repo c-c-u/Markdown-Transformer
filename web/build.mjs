@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const srcDir = path.join(here, 'src');
-const order = ['config.js', 'model.js', 'layout.js', 'controller.js', 'ui.js'];
+const order = ['config.js', 'model.js', 'latex_parse.js', 'layout.js', 'controller.js', 'ui.js'];
 
 const parts = order.map((name) => {
   const file = path.join(srcDir, name);

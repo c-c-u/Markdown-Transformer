@@ -63,6 +63,7 @@ from .model import (
     to_markdown,
     vertical_neighbor,
 )
+from .latex_parse import ParseError, parse_source
 from .preview import PreviewMixin
 from .smoke import SmokeTestMixin
 from .ui import UIBuilderMixin
@@ -127,6 +128,10 @@ class FormulaEditorApp(LayoutEngine, PreviewMixin, SmokeTestMixin, UIBuilderMixi
         self._output_preview_error = ""
         self._output_preview_custom = False
         self._current_markdown = ""
+        # 源码框双向编辑：dirty 表示用户在源码框里改过、还没应用到画布；
+        # updating 是程序回写源码时的标记，用来屏蔽 <<Modified>> 事件。
+        self._source_dirty = False
+        self._source_updating = False
         self._last_cursor = "arrow"
 
         self._pick_fonts()
@@ -147,6 +152,8 @@ class FormulaEditorApp(LayoutEngine, PreviewMixin, SmokeTestMixin, UIBuilderMixi
         self.root.bind("<Control-Z>", lambda event: self.undo())
         self.root.bind("<Control-y>", lambda event: self.redo())
         self.root.bind("<Control-Y>", lambda event: self.redo())
+        # 点击源码框以外的任何位置都应用源码改动（含不会抢焦点的画布/标签）。
+        self.root.bind("<Button-1>", self._on_any_click, add="+")
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
 
@@ -473,6 +480,8 @@ class FormulaEditorApp(LayoutEngine, PreviewMixin, SmokeTestMixin, UIBuilderMixi
 
 
     def _on_canvas_drag_start(self, event: tk.Event) -> str:
+        # 点击画布等于离开源码框：先把源码改动应用到画布，命中的才是最新结构。
+        self._flush_source_edit()
         x = float(event.x)
         y = float(event.y)
         hit = self._find_hit(x, y)
@@ -819,30 +828,126 @@ class FormulaEditorApp(LayoutEngine, PreviewMixin, SmokeTestMixin, UIBuilderMixi
 
 
     def _sync_markdown_source(self) -> None:
-        """把当前公式同步到 Markdown 源码框；这是即时更新，不做防抖。"""
-        placeholders = count_placeholders(self.root_slot)
-        latex = normalize_formula(serialize_slot(self.root_slot))
-        markdown = "" if placeholders or not latex else to_markdown(latex)
+        """把当前公式同步到 Markdown 源码框。
 
-        if markdown == self._current_markdown:
-            if markdown:
-                self.copy_button.state(["!disabled"])
-            else:
-                self.copy_button.state(["disabled"])
-            return
-
-        self._current_markdown = markdown
-        self.output.configure(state="normal")
-        self.output.delete("1.0", "end")
-        if markdown:
-            self.output.insert("1.0", markdown)
-        self.output.configure(state="disabled")
-
-        if markdown:
-            self.output.see("1.0")
+        源码永远是「含 ``□`` 的完整代码」，填满方框只影响复制按钮是否可用；
+        源码框有焦点时**不回写**，免得打断正在敲字的用户。
+        """
+        source, ready = self._formula_source()
+        self._current_markdown = source if ready else ""
+        if ready:
             self.copy_button.state(["!disabled"])
         else:
             self.copy_button.state(["disabled"])
+
+        if self._source_has_focus():
+            return
+        self._write_source(source)
+
+
+    def _formula_source(self) -> tuple[str, bool]:
+        """(源码框应显示的文本, 是否已填满所有方框可直接复制)。"""
+        latex = normalize_formula(serialize_slot(self.root_slot))
+        if not latex:
+            return "", False
+        source = to_markdown(latex)
+        return source, count_placeholders(self.root_slot) == 0
+
+
+    def _write_source(self, source: str) -> None:
+        """程序回写源码框；内容没变就不动，避免打断光标和原生撤销。"""
+        if self.output.get("1.0", "end-1c") == source:
+            return
+        self._source_updating = True
+        try:
+            self.output.delete("1.0", "end")
+            if source:
+                self.output.insert("1.0", source)
+            self.output.see("1.0")
+            self.output.edit_reset()
+        finally:
+            self._source_updating = False
+        self.output.edit_modified(False)
+        self._source_dirty = False
+
+
+    def _source_has_focus(self) -> bool:
+        try:
+            return self.root.focus_get() is self.output
+        except (KeyError, tk.TclError):  # pragma: no cover - 窗口销毁瞬间
+            return False
+
+
+    def _on_source_modified(self, _event: Optional[tk.Event] = None) -> None:
+        modified = self.output.edit_modified()
+        if modified:
+            self.output.edit_modified(False)
+        if not modified or self._source_updating:
+            return
+        self._source_dirty = True
+        self._set_status("源码已修改：点击画布或按 Ctrl+Enter 应用到画布，Esc 放弃修改。", "info")
+
+
+    def _apply_source_edit(self) -> bool:
+        """把源码框里的文本解析回公式树；失败时保留画布不动。"""
+        if not self._source_dirty:
+            return False
+        text = self.output.get("1.0", "end-1c")
+        try:
+            new_root = parse_source(text)
+        except ParseError as exc:
+            self._set_status(f"源码解析失败：{exc}", "danger")
+            return False
+
+        self._source_dirty = False
+        self._push_undo()
+        self.root_slot = new_root
+        self._select_first_target()
+        self._after_formula_change()
+        self._set_status("已按源码更新画布；源码里无法直接排版的内容以画布为准。", "success")
+        return True
+
+
+    def _flush_source_edit(self) -> None:
+        """画布操作前先把源码的改动应用到画布，保证操作对象是最新公式。"""
+        if self._source_dirty:
+            self._apply_source_edit()
+
+
+    def _on_source_focus_out(self, _event: Optional[tk.Event] = None) -> None:
+        """点击源码框以外的位置：把改动应用到画布。"""
+        self._apply_source_edit()
+
+
+    def _on_any_click(self, event: tk.Event) -> None:
+        """兜底：点击任何非源码框区域都算「点框外」。
+
+        Tk 里点击预览画布、标签、空白处并不会真正转移焦点，所以光靠
+        ``<FocusOut>`` 收不到；这里在顶层窗口上再拦一次点击。
+        """
+        if not self._source_dirty:
+            return
+        widget = event.widget
+        while widget is not None:
+            if widget is self.output or widget is getattr(self, "_source_scroll", None):
+                return
+            widget = getattr(widget, "master", None)
+        self._apply_source_edit()
+
+
+    def _on_source_apply(self, _event: Optional[tk.Event] = None) -> str:
+        self._apply_source_edit()
+        self.canvas.focus_set()
+        return "break"
+
+
+    def _on_source_revert(self, _event: Optional[tk.Event] = None) -> str:
+        """Esc：放弃源码框里的改动，恢复成画布当前公式的源码。"""
+        source, _ready = self._formula_source()
+        self._source_dirty = False
+        self._write_source(source)
+        self._set_status("已放弃源码框里的修改。", "muted")
+        return "break"
 
 
     def _schedule_output_preview(self, delay: int = 260) -> None:
@@ -1338,11 +1443,13 @@ class FormulaEditorApp(LayoutEngine, PreviewMixin, SmokeTestMixin, UIBuilderMixi
 
 
     def insert_template(self, key: str) -> None:
+        self._flush_source_edit()
         node = make_template(key)
         self._insert_node(node, TEMPLATE_LABELS[key])
 
 
     def insert_matrix(self, rows: int, cols: int, kind: str = "matrix") -> None:
+        self._flush_source_edit()
         role = "向量元素" if kind == "vector" else "矩阵元素"
         node = make_matrix_node(rows, cols, role)
         label = f"{rows}×{cols} {'列向量' if kind == 'vector' else '矩阵'}"
@@ -1350,11 +1457,13 @@ class FormulaEditorApp(LayoutEngine, PreviewMixin, SmokeTestMixin, UIBuilderMixi
 
 
     def insert_symbol(self, glyph: str) -> None:
+        self._flush_source_edit()
         self._insert_text(glyph)
         self.canvas.focus_set()
 
 
     def clear_formula(self) -> None:
+        self._flush_source_edit()
         if not self.root_slot.items:
             return
         self._push_undo()
@@ -1368,6 +1477,15 @@ class FormulaEditorApp(LayoutEngine, PreviewMixin, SmokeTestMixin, UIBuilderMixi
 
 
     def undo(self) -> str:
+        if self._source_has_focus():
+            # 正在源码框里打字时，Ctrl+Z 撤销的是文字，不是公式。
+            try:
+                self.output.edit_undo()
+            except tk.TclError:
+                self._set_status("源码框里没有可撤销的修改。", "muted")
+            return "break"
+        if self._source_dirty and not self._apply_source_edit():
+            return "break"
         if not self._undo_stack:
             self._set_status("没有可撤销的操作。", "muted")
             return "break"
@@ -1381,6 +1499,14 @@ class FormulaEditorApp(LayoutEngine, PreviewMixin, SmokeTestMixin, UIBuilderMixi
 
 
     def redo(self) -> str:
+        if self._source_has_focus():
+            try:
+                self.output.edit_redo()
+            except tk.TclError:
+                self._set_status("源码框里没有可重做的修改。", "muted")
+            return "break"
+        if self._source_dirty and not self._apply_source_edit():
+            return "break"
         if not self._redo_stack:
             self._set_status("没有可重做的操作。", "muted")
             return "break"
@@ -1428,6 +1554,7 @@ class FormulaEditorApp(LayoutEngine, PreviewMixin, SmokeTestMixin, UIBuilderMixi
 
 
     def copy_markdown(self) -> None:
+        self._flush_source_edit()
         if not self._current_markdown:
             placeholders = count_placeholders(self.root_slot)
             if placeholders:

@@ -128,6 +128,7 @@ function makeHost() {
     canvasStatuses: [],
     cursors: [],
     lastMarkdown: '',
+    lastSource: '',
     lastPreview: { latex: '', message: '', rendered: false },
     copyEnabled: false,
     copied: null,
@@ -141,9 +142,11 @@ function makeHost() {
     windowHeight() { return 900; },
     devicePixelRatio() { return 1; },
     prepareCanvas() {},
-    syncMarkdown(markdown) {
-      this.lastMarkdown = markdown;
-      this.copyEnabled = !!markdown;
+    syncMarkdown(source, ready) {
+      // 源码框始终显示含 □ 的完整代码；ready 只决定复制按钮。
+      this.lastSource = source;
+      this.lastMarkdown = ready === undefined ? source : (ready ? source : '');
+      this.copyEnabled = ready === undefined ? !!source : !!ready;
     },
     renderPreview(latex, message) {
       this.lastPreview = {
@@ -736,6 +739,99 @@ app.clear_formula();
 app.insert_template('fraction');
 app.copy_markdown();
 checkTrue('复制：未填满时给出提示', host.alerts.length > 0);
+
+// -- 20. 源码框双向编辑 ------------------------------------------------------
+// 这些是编辑器自己导出的规范源码（与 smoke.py 的 _canonical_source_cases 一致）：
+// 解析回来必须一模一样。
+const canonicalSources = [
+  '\\sum_{i=1}^{n} i\\cdot x',
+  '\\int_{0}^{1} x+1\\,\\mathrm{d}x',
+  '\\frac{y}{x}',
+  '\\frac{√2}{2}',
+  '{x+1}^{2}',
+  '{a}_{ij}',
+  '{a}_{i}^{2}',
+  '\\hat{AB}',
+  '\\widehat{AB}',
+  '\\bar{AB}',
+  '\\overline{AB}',
+  '\\tilde{AB}',
+  '\\widetilde{AB}',
+  '\\dot{AB}',
+  '\\ddot{AB}',
+  '\\vec{AB}',
+  '\\sqrt{x+y}',
+  '\\sqrt[3]{x}',
+  '\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}',
+  '\\begin{pmatrix} 1 \\\\ 2 \\\\ 3 \\end{pmatrix}',
+  '\\sum_{□}^{□} □',
+  '\\int_{□}^{□} □\\,\\mathrm{d}□',
+  '\\frac{□}{□}',
+  '\\sum_{i=1}^{n} \\frac{1}{{i}^{2}}',
+  'a\\cdot b\\times c\\leq d + 1^{\\prime}',
+];
+let roundtripFailures = 0;
+for (const source of canonicalSources) {
+  const back = run('roundtripOk(' + JSON.stringify(source) + ') && serializeSlot(parseFormulaSource(' + JSON.stringify(source) + '))');
+  if (back !== source) {
+    roundtripFailures += 1;
+    console.log('FAIL 源码往返 ' + JSON.stringify(source) + ' → ' + JSON.stringify(back));
+  }
+}
+checkTrue('源码往返：编辑器自己的规范输出原样解析回来', roundtripFailures === 0, roundtripFailures);
+
+// 微分结构识别：分子首项是不可编辑的正体 d
+const derivativeItems = run('parseFormulaSource("\\\\frac{\\\\mathrm{d}y}{\\\\mathrm{d}x}").items[0].numerator.items');
+checkTrue(
+  '源码往返：\\frac{\\mathrm{d}y}{\\mathrm{d}x} 还原成微分结构',
+  derivativeItems[0].kind === 'text' && derivativeItems[0].upright === true && derivativeItems[0].editable === false,
+  derivativeItems,
+);
+
+// 未填完的公式也显示含方框的完整源码，但复制按钮不可用。
+app.clear_formula();
+app.insert_template('fraction');
+check('源码：未填完时显示含 □ 的完整代码', host.lastSource, '$$\n\\frac{□}{□}\n$$');
+checkTrue('源码：未填完时复制按钮不可用', host.copyEnabled === false);
+
+// 改源码 → 应用 → 画布、源码、复制按钮一起更新。
+const applied = app.apply_source_edit('$$\n\\sum_{i=1}^{n} {i}^{2}\n$$');
+checkTrue('源码应用：返回成功', applied === true);
+check('源码应用：画布公式跟着变', latex(), '\\sum_{i=1}^{n} {i}^{2}');
+check('源码应用：源码回写成规范形式', host.lastSource, '$$\n\\sum_{i=1}^{n} {i}^{2}\n$$');
+render();
+checkTrue('源码应用：画布已重绘', drawnTexts.length > 0);
+checkTrue('源码应用：复制按钮可用', host.copyEnabled === true);
+
+// 宽容写法会被规范化，但不会报错。
+checkTrue('源码应用：容忍 \\int_0^1 这种不加大括号的写法', app.apply_source_edit('$$\\int_0^1 x^2\\,\\mathrm{d}x$$') === true);
+check('源码应用：宽容写法规范化结果', latex(), '\\int_{0}^{1} {x}^{2}\\,\\mathrm{d}x');
+
+// 不支持的语法：画布保持不变，返回 false 并给出 danger 提示。
+const beforeBad = latex();
+host.statuses.length = 0;
+checkTrue('源码解析失败：返回 false', app.apply_source_edit('$$\\left( x \\right)$$') === false);
+check('源码解析失败：画布保持不变', latex(), beforeBad);
+checkTrue(
+  '源码解析失败：状态栏给出错误',
+  host.statuses.length > 0 && host.statuses[host.statuses.length - 1].kind === 'danger',
+  host.statuses,
+);
+
+// 源码驱动也可以撤销。
+app.apply_source_edit('$$x+1$$');
+check('源码应用：x+1', latex(), 'x+1');
+app.undo();
+check('源码应用：可以撤销', latex(), beforeBad);
+
+// source_text() 用于 Esc 放弃修改。
+check('source_text：返回当前公式源码', app.source_text(), '$$\n' + beforeBad + '\n$$');
+
+// 结构化源码还能在画布上继续编辑（解析出的方框可填）。
+app.apply_source_edit('$$\\frac{□}{□}$$');
+check('源码应用：未填方框数', run('countPlaceholders(app.rootSlot)'), 2);
+app._insert_text('1');
+checkTrue('源码应用：解析出的方框可以继续填', latex().startsWith('\\frac{1}'), latex());
 
 console.log('');
 if (failed) {

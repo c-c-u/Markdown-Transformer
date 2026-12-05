@@ -14,7 +14,7 @@
 
 ## 硬性约束
 
-1. 纯逻辑层（model.py / config.py / preview.py 的公式树部分）不 import Tkinter。
+1. 纯逻辑层（model.py / config.py / latex_parse.py / preview.py 的公式树部分）不 import Tkinter。
 2. layout.py 只产出 Layout 数据，不直接写 canvas.create_*；app.py 只做叶子 Tk 操作（root.after / messagebox / 剪贴板等约 20 处）。
 
 ## 实现说明与已知限制
@@ -41,6 +41,19 @@
 - 矩阵和向量插入后尺寸固定，可先在菜单中选好尺寸；单元格内可以继续嵌套结构。
 - Markdown 输出为多行公式；如果目标平台只支持行内，可以后续增加输出格式切换。
 
+### 源码框双向编辑（latex_parse.py）
+
+- 源码框是**可编辑输入框**，不只是输出：`latex_parse.parse_source()` 把源码解析回公式树，`app.py` 用 `_apply_source_edit()` 替换 `root_slot`。它是 `model.serialize_item()` 的逆过程，只覆盖编辑器自己导出的封闭子集 + 少量宽容写法。
+- **触发时机**：只在离开源码框时解析——`<FocusOut>`、顶层窗口的 `<Button-1>`（`_on_any_click`，因为点击预览画布/标签不会产生 FocusOut）、`Ctrl+Enter`（`_on_source_apply`）；`Esc`（`_on_source_revert`）放弃修改。**不做逐字实时解析**：解析失败要保留画布，实时解析会让打字过程反复报错。
+- **源码永远是含 `□` 的完整代码**：`_formula_source()` 返回 `(源码, 是否可复制)`，`□` 来自未填的 `Placeholder`。复制按钮只由「是否填满」决定，不再用「源码是否为空」判断。这一条修改了旧行为（以前有方框时源码为空串）。
+- **回写仲裁**：源码框有焦点时 `_sync_markdown_source()` 不回写，避免抢光标；`_write_source()` 还会跳过内容相同的写回，并用 `_source_updating` 屏蔽程序回写触发的 `<<Modified>>`（脏标记只由用户输入设置）。因此「应用后源码框仍可能是用户手写形式」，下一次画布编辑时才被规范化。
+- **解析失败**：抛 `ParseError`（带字符位置），画布保持不变、用户输入留在框里、状态栏显示 `danger` 提示。
+- **规范化漂移是设计允许的**：`x^2 → {x}^{2}`、`\int_0^1` 补花括号、`\cdot` 两侧空格被命令尾随空格吸收、`\frac{dx}{dy}` 识别成微分并在变量上去掉 `\mathrm`。往返不变量只保证「对编辑器自己导出的规范源码，`serialize(parse(s)) == s`」。
+- **字面 `^` / `_` 文本会被升级成角标结构**：画布允许把 `i^2` 当纯字符存着，但它在源码里与角标结构不可区分，导回来会变成结构。只保证「规范化一次之后再往返稳定」，所以无效写法要求一次幂等。
+- **空格处理**：命令（含 `\sum` / `\int` / `\frac` 等结构参数之后）后的**一个**空格会被吃掉，其余空格作为文本保留；矩阵单元格首尾空格会被裁掉（序列化在 `&` / `\\` 两侧插了空格）。
+- **子集边界**：`\left` / `\right` / `\text{}` / `\begin{aligned}` / 宏包等一律报错而不是塞成文本（否则画布被污染、二次导出丢内容）；源码里出现 `$` 直接报错（多半是整篇 Markdown 被粘进来，本项目只编辑单条公式）。
+- 结构命令按**最长匹配**识别（`\not\subset` 不能被 `\not` 截断，`\infty` 不能被 `\in` 截断）；`^{\prime}` / `^{\prime\prime}` 特判还原成 `′` / `″` 文本，否则会变成嵌套角标。
+
 ## 代码结构
 
 - 按槽位递归的遍历（方框统计、`Tab` / 方向键切换、首格定位、选择范围）统一由 `model.py` 的 `child_slots()` 驱动：新增结构只登记一次，`iter_placeholders` / `iter_targets` / `first_placeholder_in_node` 会自动生效，不用再改遍历代码。
@@ -49,7 +62,8 @@
 
 ## 网页版（web/）
 
-- 网页版是**完整移植**，不是只读预览：`web/src/` 按 `config.js` / `model.js` / `layout.js` / `controller.js` / `ui.js` 对应桌面版分层，函数名与 Python 保持一致，方便两边对照。
+- 网页版是**完整移植**，不是只读预览：`web/src/` 按 `config.js` / `model.js` / `latex_parse.js` / `layout.js` / `controller.js` / `ui.js` 对应桌面版分层，函数名与 Python 保持一致，方便两边对照（`parse_source` → `parseFormulaSource`，`ParseError` → `ParseSourceError`；`build.mjs` 的内联顺序也按这个顺序）。
+- 源码框在网页版是 `<textarea id="markdown">`：`ui.js` 用 `input` 事件标脏、`blur` / 文档级 capture 阶段 `mousedown` / `Ctrl+Enter` 调 `app.apply_source_edit()`，`Esc` 调 `revertSourceEdit()`；`host.syncMarkdown(source, ready)` 里 `ready` 只决定复制按钮，且 `document.activeElement === markdownEl` 时不回写。
 - `node web/build.mjs` 把 `web/src/*.js` 内联进 `web/index.template.html`，生成单文件 `web/formula_editor.html`；这个产物才是交付物，双击即可用，不需要服务器。
 - 画布字体仍用系统字体 Cambria + Segoe UI Symbol，`layout.js` 的常量与 `layout.py` 一一对应；改布局时两边要一起改。
 - 预览用 KaTeX（CDN 加载，离线时回退显示 LaTeX 源码）；桌面版矩阵预览的自绘分支在网页版不需要，矩阵直接交给 KaTeX。
@@ -57,10 +71,13 @@
 
 ## 修改新功能时要动的所有位置
 （引用 README §「添加新功能时的修改位置」：新符号 2 处、新顶标 4 处）
-新结构要动：`model.py`（节点 dataclass + `Element` 联合 + `child_slots()` + 工厂与 `make_template` + `serialize_item()` + `main_slot()`，多行结构再补 `vertical_slot_neighbors()`）、`layout.py`（`_STRUCTURE_LAYOUT` 分派表 + `_layout_*`）、`config.py`（`TEMPLATE_LABELS` 与面板分组）、`ui.py`（按钮 / 菜单入口）。
+新结构要动：`model.py`（节点 dataclass + `Element` 联合 + `child_slots()` + 工厂与 `make_template` + `serialize_item()` + `main_slot()`，多行结构再补 `vertical_slot_neighbors()`）、`latex_parse.py`（对应的 `parse_*` 分支，否则源码框导不回来）、`layout.py`（`_STRUCTURE_LAYOUT` 分派表 + `_layout_*`）、`config.py`（`TEMPLATE_LABELS` 与面板分组）、`ui.py`（按钮 / 菜单入口），以及 `web/src/` 的四个同名文件。
 
 ## 文档同步
 改AI需要知晓的内容后更新此文档；README 只保留面向用户的操作说明与示例。中文 UTF-8。
 
 ## 验收
+
 冒烟测试 PASS + 新增符号有 SYMBOL_LATEX 映射且 mathtext 可渲染。冒烟测试按功能分组（`smoke.py` 的 `_smoke_*` 方法），新功能在对应分组里补断言，失败时方法名直接指出能力范围。
+
+改源码解析时额外要求两条不变量（`smoke.py` 的 `_smoke_source_edit` 与 `parity_test.js` 第 20 组都断言）：编辑器自己导出的规范源码必须 `serialize(parse(s)) == s`；任何输入规范化一次之后再往返必须稳定（幂等）。

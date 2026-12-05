@@ -85,10 +85,14 @@
   @media (max-width:900px){.output-grid{grid-template-columns:1fr}}
   .pane{background:var(--editor-bg);border:1px solid var(--border);border-radius:8px;padding:10px;min-height:140px}
   .pane-head{color:var(--muted);font-size:12px;margin-bottom:6px}
-  pre#markdown{
-    margin:0;font-family:"Cascadia Code",Consolas,"Courier New",monospace;font-size:13px;
+  textarea#markdown{
+    display:block;width:100%;box-sizing:border-box;resize:vertical;
+    font-family:"Cascadia Code",Consolas,"Courier New",monospace;font-size:13px;
     white-space:pre-wrap;word-break:break-word;min-height:110px;color:#111827;
+    border:1px solid var(--border);border-radius:6px;padding:8px 10px;background:#fff;
+    outline:none;line-height:1.55;
   }
+  textarea#markdown:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(79,70,229,.12)}
   #preview{
     display:flex;flex-direction:column;align-items:center;justify-content:center;
     min-height:110px;text-align:center;gap:6px;
@@ -143,12 +147,12 @@
   <section class="card">
     <div class="card-head">
       <span class="card-title">Markdown 输出</span>
-      <span class="muted">源码与预览实时同步</span>
+      <span class="muted">源码可直接编辑，点击框外应用</span>
     </div>
     <div class="output-grid">
       <div class="pane">
-        <div class="pane-head">Markdown 源码</div>
-        <pre id="markdown"></pre>
+        <div class="pane-head">Markdown 源码（可直接编辑，点击框外应用）</div>
+        <textarea id="markdown" spellcheck="false" autocomplete="off"></textarea>
       </div>
       <div class="pane">
         <div class="pane-head">实时预览</div>

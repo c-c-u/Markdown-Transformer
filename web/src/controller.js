@@ -752,11 +752,45 @@ class EditorApp {
   // -- 输出 -------------------------------------------------------------------
 
   _sync_markdown_source() {
-    const placeholders = countPlaceholders(this.rootSlot);
+    const { source, ready } = this._formula_source();
+    this.currentMarkdown = ready ? source : '';
+    // ready 只决定「复制」是否可用；源码框始终显示含 □ 的完整代码。
+    this.host.syncMarkdown(source, ready);
+  }
+
+  /** { source, ready }：源码框应显示的文本，以及是否已填满可复制。 */
+  _formula_source() {
     const latex = normalizeFormula(serializeSlot(this.rootSlot));
-    const markdown = placeholders > 0 || !latex ? '' : toMarkdown(latex);
-    this.currentMarkdown = markdown;
-    this.host.syncMarkdown(markdown);
+    if (!latex) return { source: '', ready: false };
+    return { source: toMarkdown(latex), ready: countPlaceholders(this.rootSlot) === 0 };
+  }
+
+  /** 画布当前公式的源码（供源码框 Esc 放弃修改时恢复）。 */
+  source_text() {
+    return this._formula_source().source;
+  }
+
+  /**
+   * 把源码框里的文本解析回公式树（点击源码框以外、或 Ctrl+Enter 时调用）。
+   * 解析失败时画布保持不动，返回 false，源码留給用户继续改。
+   */
+  apply_source_edit(text) {
+    let newRoot;
+    try {
+      newRoot = parseFormulaSource(text);
+    } catch (err) {
+      if (err instanceof ParseSourceError) {
+        this.host.setStatus('源码解析失败：' + err.toString(), 'danger');
+        return false;
+      }
+      throw err;
+    }
+    this._push_undo();
+    this.rootSlot = newRoot;
+    this._select_first_target();
+    this._after_formula_change();
+    this.host.setStatus('已按源码更新画布；源码里无法直接排版的内容以画布为准。', 'success');
+    return true;
   }
 
   _update_output_preview() {

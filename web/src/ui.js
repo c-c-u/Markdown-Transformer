@@ -41,6 +41,22 @@ function bootUI() {
   const previewEl = document.getElementById('preview');
   const copyBtn = document.getElementById('copy');
 
+  // 源码框双向编辑：改动先留在框里，点框外或 Ctrl+Enter 才解析回画布。
+  let sourceDirty = false;
+
+  const applySourceEdit = () => {
+    if (!sourceDirty) return false;
+    const ok = app.apply_source_edit(markdownEl.value);
+    if (ok) sourceDirty = false;
+    return ok;
+  };
+
+  const revertSourceEdit = () => {
+    sourceDirty = false;
+    markdownEl.value = app.source_text();
+    app.host.setStatus('已放弃源码框里的修改。', 'muted');
+  };
+
   const host = {
     canvas: canvas,
     ctx: ctx,
@@ -78,10 +94,17 @@ function bootUI() {
       canvas.height = Math.round(cssHeight * dpr);
       canvas.style.height = cssHeight + 'px';
     },
-    syncMarkdown(markdown) {
-      this.lastMarkdown = markdown;
-      markdownEl.textContent = markdown;
-      copyBtn.disabled = !markdown;
+    syncMarkdown(source, ready) {
+      this.lastMarkdown = ready === undefined ? source : (ready ? source : '');
+      this.copyEnabled = ready === undefined ? !!source : !!ready;
+      copyBtn.disabled = !this.copyEnabled;
+      // 正在源码框里打字时不回写，避免抢光标和覆盖用户输入。
+      if (document.activeElement === markdownEl) return;
+      if (markdownEl.value !== source) {
+        markdownEl.value = source;
+        markdownEl.scrollTop = 0;
+        sourceDirty = false;
+      }
     },
     renderPreview(latex, message) {
       renderPreviewInto(this, latex, message);
@@ -379,6 +402,38 @@ function bootUI() {
   window.addEventListener('resize', () => app.handleResize());
 
   copyBtn.addEventListener('click', () => app.copy_markdown());
+
+  // 源码框双向编辑：输入标脏 → 点框外 / 失焦 / Ctrl+Enter 应用，Esc 放弃。
+  if (markdownEl.addEventListener) {
+    markdownEl.addEventListener('input', () => {
+      sourceDirty = true;
+      statusEl.textContent = '源码已修改：点击框外或按 Ctrl+Enter 应用到画布，Esc 放弃修改。';
+      statusEl.className = 'status-text info';
+    });
+    markdownEl.addEventListener('blur', () => {
+      applySourceEdit();
+    });
+    markdownEl.addEventListener('keydown', (event) => {
+      if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+        event.preventDefault();
+        applySourceEdit();
+        host.focus();
+        return;
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        revertSourceEdit();
+      }
+    });
+    document.addEventListener(
+      'mousedown',
+      (event) => {
+        if (!sourceDirty || event.target === markdownEl) return;
+        applySourceEdit();
+      },
+      true,
+    );
+  }
 
   ensureKatex();
   app.start();

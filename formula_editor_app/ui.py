@@ -505,7 +505,7 @@ class UIBuilderMixin:
 
         ttk.Label(
             bar,
-            text="Markdown 源码与渲染预览会随公式实时更新；填满所有方框后即可复制。",
+            text="源码框可直接改公式：点击框外或按 Ctrl+Enter 应用回画布；填满所有方框后即可复制。",
             style="Sub.TLabel",
         ).grid(row=0, column=0, sticky="w")
 
@@ -541,12 +541,16 @@ class UIBuilderMixin:
         content.columnconfigure(1, weight=2)
         content.rowconfigure(0, weight=1)
 
-        # 左侧：Markdown 源码
+        # 左侧：Markdown 源码（可直接编辑，改动点框外才回写到画布）
         code_pane = ttk.Frame(content, style="Card.TFrame")
         code_pane.grid(row=0, column=0, sticky="nsew")
         code_pane.columnconfigure(0, weight=1)
         code_pane.rowconfigure(1, weight=1)
-        ttk.Label(code_pane, text="Markdown 源码", style="CardMuted.TLabel").grid(row=0, column=0, sticky="w")
+        ttk.Label(
+            code_pane,
+            text="Markdown 源码（可直接编辑，点击框外应用）",
+            style="CardMuted.TLabel",
+        ).grid(row=0, column=0, sticky="w")
 
         code_shell = tk.Frame(code_pane, bg=BORDER, bd=0)
         code_shell.grid(row=1, column=0, sticky="nsew", pady=(5, 0))
@@ -568,16 +572,26 @@ class UIBuilderMixin:
             highlightthickness=0,
             padx=12,
             pady=9,
-            cursor="arrow",
+            cursor="xterm",
+            insertbackground=TEXT,
+            undo=True,
+            maxundo=200,
         )
         self.output.pack(side="left", fill="both", expand=True)
-        self.output.configure(state="disabled")
 
         v_scroll = ttk.Scrollbar(code_inner, orient="vertical", command=self.output.yview)
         v_scroll.pack(side="right", fill="y")
         self.output.configure(yscrollcommand=v_scroll.set)
+        # 滚动条算「源码框内部」：点它滚动源码时不触发应用。
+        self._source_scroll = v_scroll
         self.output.bind("<Control-a>", self._select_all_output)
         self.output.bind("<Control-A>", self._select_all_output)
+        # 双向编辑：改动先留在源码框，点击框外（或 Ctrl+Enter）才解析回画布。
+        self.output.bind("<<Modified>>", self._on_source_modified)
+        self.output.bind("<FocusOut>", self._on_source_focus_out)
+        self.output.bind("<Control-Return>", self._on_source_apply)
+        self.output.bind("<Escape>", self._on_source_revert)
+        self.output.edit_modified(False)
 
         # 右侧：公式渲染预览
         preview_pane = ttk.Frame(content, style="Card.TFrame")

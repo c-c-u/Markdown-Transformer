@@ -9,14 +9,20 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 from .config import ACCENT_LATEX, SELECTION_FILL, SYMBOL_LATEX, iter_panel_glyphs
+from .latex_parse import ParseError, parse_source
 from .model import (
     FractionNode,
     MatrixNode,
     Placeholder,
+    Slot,
     SumNode,
     TextRun,
     count_placeholders,
+    make_matrix_node,
+    make_template,
     normalize_formula,
+    normalize_free_boundaries,
+    serialize_item,
     serialize_slot,
     serialize_text,
 )
@@ -57,6 +63,7 @@ class SmokeTestMixin:
         self._smoke_drag_selection()
         self._smoke_empty_box_and_highlights()
         self._smoke_selection_into_main_box()
+        self._smoke_source_edit()
         print("SMOKE TEST PASSED")
         print(markdown)
 
@@ -776,4 +783,173 @@ class SmokeTestMixin:
         assert self._latex() == (
             r"\sqrt{\begin{pmatrix} 1 & 2 \\ 3 & 4 \end{pmatrix}}"
         ), self._latex()
+
+
+    # -- 源码框双向编辑 -------------------------------------------------------
+
+    def _smoke_source_edit(self) -> None:
+        """源码 → 画布 → 源码：往返不变量、失焦应用、错误保留、Esc 放弃。"""
+        for label, node in self._canonical_source_cases():
+            source = node if isinstance(node, str) else (
+                serialize_slot(node) if isinstance(node, Slot) else serialize_item(node)
+            )
+            parsed = parse_source(source)
+            normalize_free_boundaries(parsed)
+            assert serialize_slot(parsed) == source, (label, source, serialize_slot(parsed))
+
+        # 未填完的公式也显示「含方框的完整源码」，但复制按钮不可用。
+        self.clear_formula()
+        self.insert_template("fraction")
+        self._render()
+        source = self.output.get("1.0", "end-1c")
+        assert source == "$$\n\\frac{□}{□}\n$$", source
+        assert self.copy_button.instate(["disabled"])
+
+        # 改源码 → 应用 → 画布、源码、复制按钮一起更新。
+        self._type_source("$$\n\\sum_{i=1}^{n} {i}^{2}\n$$\n")
+        assert self._source_dirty, "typing in the source box should mark it dirty"
+        assert self._apply_source_edit()
+        assert any(isinstance(item, SumNode) for item in self.root_slot.items), self.root_slot.items
+        assert self._latex() == r"\sum_{i=1}^{n} {i}^{2}", self._latex()
+        self._render()
+        assert self.canvas.find_all(), "canvas should be re-rendered from the source"
+        assert self.output.get("1.0", "end-1c") == "$$\n\\sum_{i=1}^{n} {i}^{2}\n$$"
+        assert self.copy_button.instate(["!disabled"])
+        assert not self._source_dirty
+
+        # 宽容写法会被规范化，但不会报错。
+        self._type_source(r"$$\int_0^1 x^2\,\mathrm{d}x$$")
+        assert self._apply_source_edit()
+        assert self._latex() == r"\int_{0}^{1} {x}^{2}\,\mathrm{d}x", self._latex()
+        assert self.output.get("1.0", "end-1c") == (
+            "$$\n\\int_{0}^{1} {x}^{2}\\,\\mathrm{d}x\n$$"
+        ), self.output.get("1.0", "end-1c")
+
+        # 点源码框内部不应用；点画布等其它区域才应用。
+        self._type_source("$$a+b$$")
+        self._on_any_click(SimpleNamespace(widget=self.output))
+        assert self._source_dirty, "clicking inside the source box must not apply the edit"
+        self._on_any_click(SimpleNamespace(widget=self.canvas))
+        assert not self._source_dirty
+        assert self._latex() == "a+b", self._latex()
+
+        # Ctrl+Enter 立即应用。
+        self._type_source("$$c-d$$")
+        assert self._on_source_apply() == "break"
+        assert self._latex() == "c-d", self._latex()
+
+        # 不支持的语法：画布保持不变，用户输入保留在框里等修正。
+        before = self._latex()
+        self._type_source(r"$$\left( x \right)$$")
+        assert not self._apply_source_edit()
+        assert self._latex() == before, "canvas must not change on a parse error"
+        assert self._source_dirty
+        assert self.output.get("1.0", "end-1c") == r"$$\left( x \right)$$"
+
+        # Esc 放弃修改，恢复成画布当前公式的源码。
+        self._on_source_revert()
+        assert not self._source_dirty
+        assert self.output.get("1.0", "end-1c") == "$$\n" + before + "\n$$"
+
+        # 源码驱动的改动可以撤销（撤销后回到上一条公式）。
+        self._type_source("$$x+1$$")
+        assert self._apply_source_edit()
+        assert self._latex() == "x+1", self._latex()
+        self.undo()
+        assert self._latex() == before, self._latex()
+
+        # 结构化源码还能在画布上继续编辑（解析出的方框可填）。
+        self._type_source(r"$$\frac{□}{□}$$")
+        assert self._apply_source_edit()
+        assert count_placeholders(self.root_slot) == 2
+        assert isinstance(self.active_slot, Slot)
+        self._insert_text("1")
+        assert self._latex().startswith(r"\frac{1}"), self._latex()
+
+
+    def _canonical_source_cases(self):
+        """编辑器自己的规范输出：解析回来必须一模一样。"""
+
+        def fill(slot, text):
+            slot.items = [TextRun(text)]
+
+        cases = []
+
+        def add(label, node, *values):
+            for slot, value in zip(self._slots_of(node), values):
+                fill(slot, value)
+            cases.append((label, node))
+
+        sum_node = make_template("sum")
+        add("sum", sum_node, "i=1", "n", "i·x")
+
+        integral = make_template("integral")
+        add("integral", integral, "0", "1", "x+1", "x")
+
+        derivative = make_template("derivative")
+        add("derivative", derivative, "y", "x")
+
+        fraction = make_template("fraction")
+        add("fraction", fraction, "√2", "2")
+
+        power = make_template("power")
+        add("power", power, "x+1", "2")
+
+        subscript = make_template("subscript")
+        add("subscript", subscript, "a", "ij")
+
+        subsup = make_template("sub_sup")
+        add("sub_sup", subsup, "a", "i", "2")
+
+        for key in ACCENT_LATEX:
+            accent = make_template(key)
+            add("accent:" + key, accent, "AB")
+
+        root = make_template("sqrt")
+        add("sqrt", root, "x+y")
+
+        nth = make_template("nth_root")
+        add("nth_root", nth, "x", "3")
+
+        matrix = make_matrix_node(2, 2)
+        for cell, value in zip(self._slots_of(matrix), ("a", "b", "c", "d")):
+            fill(cell, value)
+        cases.append(("matrix", matrix))
+
+        vector = make_matrix_node(3, 1)
+        for cell, value in zip(self._slots_of(vector), ("1", "2", "3")):
+            fill(cell, value)
+        cases.append(("vector", vector))
+
+        # 未填完的结构（含 □ 的规范输出）
+        for key in ("sum", "integral", "fraction", "sqrt"):
+            cases.append(("empty:" + key, make_template(key)))
+
+        # 嵌套
+        nested = make_template("sum")
+        fill(nested.lower, "i=1")
+        fill(nested.upper, "n")
+        inner = make_template("power")
+        fill(inner.base, "i")
+        fill(inner.exponent, "2")
+        nested.body.items = [inner]
+        cases.append(("nested", nested))
+
+        text = Slot([TextRun("a·b×c≤d + 1′")], role="公式", row=True)
+        cases.append(("symbols", text))
+        return cases
+
+
+    def _slots_of(self, node):
+        """按阅读顺序给出结构内部的格位（顺序固定，方便批量填内容）。"""
+        from .model import child_slots
+
+        return list(child_slots(node))
+
+
+    def _type_source(self, text: str) -> None:
+        """模拟用户在源码框里打字（走 <<Modified>> 的脏标记流程）。"""
+        self.output.delete("1.0", "end")
+        self.output.insert("1.0", text)
+        self.root.update()
         self._collapse_selection()
