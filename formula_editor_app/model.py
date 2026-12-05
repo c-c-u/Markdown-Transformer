@@ -298,14 +298,19 @@ def iter_placeholders(slot: Slot):
                 yield from iter_placeholders(child)
 
 
-def normalize_free_boundaries(slot: Slot) -> None:
+def normalize_free_boundaries(slot: Slot, parent: Optional[Slot] = None) -> None:
     """保证每个结构左右都有可编辑位置。
 
     已有空位或可编辑文本时直接复用，不再额外插入；空位不绘制方框。
+
+    ``parent`` 在递归时填充，用来区分公式根行和结构内部的格位：结构内部的
+    必填格子（被积函数、求和项、分子分母等）被清空后不能只剩隐藏空位，
+    退回一个必填方框（例如在被积函数里插入顶标、再把顶标回格删掉之后，
+    被积函数的方框要回来）；根行（公式开头的空白位置）才用隐藏空位。
     """
     for item in list(slot.items):
         for child in child_slots(item):
-            normalize_free_boundaries(child)
+            normalize_free_boundaries(child, slot)
 
     items = slot.items
     index = 0
@@ -330,6 +335,14 @@ def normalize_free_boundaries(slot: Slot) -> None:
         and all(isinstance(item, Placeholder) and item.free for item in items)
     ):
         items.pop()
+
+    # 非根行槽位（结构内部的必填格子）被清空后不能留空、也不能只剩隐藏空位：
+    # 退回一个必填方框（根行才用隐藏空位）。
+    if parent is not None:
+        if not items:
+            items.append(Placeholder(free=False))
+        elif all(isinstance(item, Placeholder) and item.free for item in items):
+            items[0].free = False
 
 
 def iter_targets(slot: Slot):
@@ -641,16 +654,24 @@ def plan_structure_unwrap(
     return parent_slot, node_index, content
 
 
-def apply_structure_unwrap(plan) -> tuple[Slot, int, int]:
-    """执行 ``plan_structure_unwrap`` 的替换，返回 (父槽位, 起始下标, 内容个数)。"""
+def apply_structure_unwrap(plan, root: Slot) -> tuple[Slot, int, int]:
+    """执行 ``plan_structure_unwrap`` 的替换，返回 (父槽位, 起始下标, 内容个数)。
+
+    插回的空位要不要画方框，由父槽位是不是公式根行决定：根行里是隐藏输入
+    位置；结构内部的必填格子（被积函数、求和项、分子分母等）必须继续画方框，
+    否则从顶标之类的格位回格删掉算符后，外层格子的方框会一起丢掉。
+    """
     parent_slot, node_index, content = plan
     parent_slot.items.pop(node_index)
+    keeps_required_box = parent_slot is not root
     if not content:
-        parent_slot.items.insert(node_index, Placeholder(free=True))
+        parent_slot.items.insert(
+            node_index, Placeholder(free=not keeps_required_box)
+        )
         return parent_slot, node_index, 1
     for item in content:
         if isinstance(item, Placeholder):
-            item.free = parent_slot.row
+            item.free = not keeps_required_box
     parent_slot.items[node_index:node_index] = content
     return parent_slot, node_index, len(content)
 

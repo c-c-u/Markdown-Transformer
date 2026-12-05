@@ -185,10 +185,16 @@ function* iterPlaceholders(slot) {
   }
 }
 
-/** 保证每个结构左右都有可编辑位置：已有空位或可编辑文本时直接复用。 */
-function normalizeFreeBoundaries(slot) {
+/**
+ * 保证每个结构左右都有可编辑位置：已有空位或可编辑文本时直接复用。
+ *
+ * parent 在递归时填充，用来区分公式根行和结构内部的格位：结构内部的必填
+ * 格子（被积函数、求和项、分子分母等）被清空后不能只剩隐藏空位，退回一个
+ * 必填方框；根行（公式开头的空白位置）才用隐藏空位。
+ */
+function normalizeFreeBoundaries(slot, parent) {
   for (const item of slot.items.slice()) {
-    for (const child of childSlots(item)) normalizeFreeBoundaries(child);
+    for (const child of childSlots(item)) normalizeFreeBoundaries(child, slot);
   }
 
   const items = slot.items;
@@ -218,6 +224,16 @@ function normalizeFreeBoundaries(slot) {
     && items.every((item) => item.kind === 'placeholder' && item.free)
   ) {
     items.pop();
+  }
+
+  // 非根行槽位（结构内部的必填格子）被清空后不能留空、也不能只剩隐藏空位：
+  // 退回一个必填方框（根行才用隐藏空位）。
+  if (parent) {
+    if (!items.length) {
+      items.push({ kind: 'placeholder', free: false });
+    } else if (items.every((item) => item.kind === 'placeholder' && item.free)) {
+      items[0].free = false;
+    }
   }
 }
 
@@ -485,18 +501,25 @@ function planStructureUnwrap(slot, index, caret, parents) {
   return [parentSlot, nodeIndex, content];
 }
 
-/** 执行 planStructureUnwrap 的替换，返回 [父槽位, 起始下标, 内容个数]。 */
-function applyStructureUnwrap(plan) {
+/**
+ * 执行 planStructureUnwrap 的替换，返回 [父槽位, 起始下标, 内容个数]。
+ *
+ * 插回的空位要不要画方框，由父槽位是不是公式根行决定：根行里是隐藏输入
+ * 位置；结构内部的必填格子（被积函数、求和项、分子分母等）必须继续画方框，
+ * 否则从顶标之类的格位回格删掉算符后，外层格子的方框会一起丢掉。
+ */
+function applyStructureUnwrap(plan, root) {
   const parentSlot = plan[0];
   const nodeIndex = plan[1];
   const content = plan[2];
   parentSlot.items.splice(nodeIndex, 1);
+  const keepsRequiredBox = parentSlot !== root;
   if (!content.length) {
-    parentSlot.items.splice(nodeIndex, 0, { kind: 'placeholder', free: true });
+    parentSlot.items.splice(nodeIndex, 0, { kind: 'placeholder', free: !keepsRequiredBox });
     return [parentSlot, nodeIndex, 1];
   }
   for (const item of content) {
-    if (item.kind === 'placeholder') item.free = parentSlot.row;
+    if (item.kind === 'placeholder') item.free = !keepsRequiredBox;
   }
   parentSlot.items.splice(nodeIndex, 0, ...content);
   return [parentSlot, nodeIndex, content.length];

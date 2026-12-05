@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from .config import ACCENT_LATEX, SELECTION_FILL, SYMBOL_LATEX, iter_panel_glyphs
 from .latex_parse import ParseError, parse_source
 from .model import (
+    AccentNode,
     FractionNode,
     MatrixNode,
     Placeholder,
@@ -501,6 +502,119 @@ class SmokeTestMixin:
         assert self._latex() == "", (
             "unwrapping the derivative must not keep the fixed d"
         )
+
+        # 在结构内部的必填格子里插入顶标、再把顶标回格掉：外层格子的方框要保留。
+        self.clear_formula()
+        self.insert_template("integral")
+        integral_node = self.root_slot.items[1]
+        self._set_active(integral_node.body, 0, 0)
+        self.insert_template("hat")
+        self._set_active(integral_node.body.items[1].body, 0, 0)
+        self._on_backspace()
+        assert self._latex() == r"\int_{□}^{□} □\,\mathrm{d}□", self._latex()
+        assert count_placeholders(self.root_slot) == 4, count_placeholders(
+            self.root_slot
+        )
+
+        self.clear_formula()
+        self.insert_template("sum")
+        sum_node = self.root_slot.items[1]
+        self._set_active(sum_node.body, 0, 0)
+        self.insert_template("hat")
+        self._set_active(sum_node.body.items[1].body, 0, 0)
+        self._on_backspace()
+        assert self._latex() == r"\sum_{□}^{□} □", self._latex()
+        assert count_placeholders(self.root_slot) == 3
+
+        self.clear_formula()
+        self.insert_template("derivative")
+        derivative_node = self.root_slot.items[1]
+        self._set_active(derivative_node.numerator, 1, 0)
+        self.insert_template("hat")
+        self._set_active(derivative_node.numerator.items[2].body, 0, 0)
+        self._on_backspace()
+        assert self._latex() == r"\frac{\mathrm{d}□}{\mathrm{d}□}", self._latex()
+        assert count_placeholders(self.root_slot) == 2
+
+        self.clear_formula()
+        self.insert_matrix(2, 2)
+        self.insert_template("hat")
+        matrix_node = self.root_slot.items[1]
+        self._set_active(matrix_node.rows[0][0].items[1].body, 0, 0)
+        self._on_backspace()
+        assert self._latex() == (
+            r"\begin{pmatrix} □ & □ \\ □ & □ \end{pmatrix}"
+        ), self._latex()
+        assert count_placeholders(self.root_slot) == 4
+
+        # 同一条规则的其他入口：选中顶标后按 Delete、或在顶标右侧的隐藏位置回格，
+        # 外层格子的方框同样要保留。
+        self.clear_formula()
+        self.insert_template("integral")
+        integral_node = self.root_slot.items[1]
+        self._set_active(integral_node.body, 0, 0)
+        self.insert_template("hat")
+        self._render()
+        segments = self._collect_segments()
+        hat_segment = next(s for s in segments if isinstance(s.item, AccentNode))
+        self._collapse_selection()
+        self._selection_segments = segments
+        hat_position = segments.index(hat_segment)
+        self._selection_anchor = (hat_position, 0)
+        self._selection_focus = (hat_position, 0)
+        self._on_delete()
+        assert self._latex() == r"\int_{□}^{□} □\,\mathrm{d}□", self._latex()
+        assert count_placeholders(self.root_slot) == 4
+
+        self.clear_formula()
+        self.insert_template("integral")
+        integral_node = self.root_slot.items[1]
+        self._set_active(integral_node.body, 0, 0)
+        self.insert_template("hat")
+        self._set_active(integral_node.body, 2, 0)
+        self._on_backspace()
+        assert self._latex() == r"\int_{□}^{□} □\,\mathrm{d}□", self._latex()
+        assert count_placeholders(self.root_slot) == 4
+
+        # 同时选中分子和分母的内容再整体删除/替换：两个必填格子的方框都要回来。
+        def select_numerator_and_denominator() -> None:
+            self._render()
+            segments = self._collect_segments()
+            numerator_segment = next(
+                s for s in segments
+                if isinstance(s.item, TextRun) and s.item.text == "a"
+            )
+            denominator_segment = next(
+                s for s in segments
+                if isinstance(s.item, TextRun) and s.item.text == "b"
+            )
+            self._collapse_selection()
+            self._selection_segments = segments
+            self._selection_anchor = (segments.index(numerator_segment), 0)
+            self._selection_focus = (
+                segments.index(denominator_segment),
+                len(denominator_segment.item.text),
+            )
+
+        self.clear_formula()
+        self.insert_template("fraction")
+        self._insert_text("a")
+        self._move_selection(1)
+        self._insert_text("b")
+        select_numerator_and_denominator()
+        self.insert_template("sqrt")
+        assert self._latex() == r"\frac{\sqrt{ab}}{□}", self._latex()
+        assert count_placeholders(self.root_slot) == 1
+
+        self.clear_formula()
+        self.insert_template("fraction")
+        self._insert_text("a")
+        self._move_selection(1)
+        self._insert_text("b")
+        select_numerator_and_denominator()
+        self._on_delete()
+        assert self._latex() == r"\frac{□}{□}", self._latex()
+        assert count_placeholders(self.root_slot) == 2
 
         # 文本正前方（但不在格位最前方）按回格：删除的是左侧的相邻结构，
         # 绝不反过来删掉右侧的字符。这里用「求和 + 文本」构造同一行里的相邻结构。

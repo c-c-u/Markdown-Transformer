@@ -1105,7 +1105,7 @@ class FormulaEditorApp(LayoutEngine, PreviewMixin, SmokeTestMixin, UIBuilderMixi
         if plan is None:
             return False
         self._push_undo()
-        parent_slot, start, count = apply_structure_unwrap(plan)
+        parent_slot, start, count = apply_structure_unwrap(plan, self.root_slot)
         self.active_slot = parent_slot
         self.active_index = start
         self.caret = 0

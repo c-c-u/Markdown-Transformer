@@ -530,6 +530,98 @@ app._set_active(app.rootSlot, textIndex, 0);
 app._on_backspace();
 check('拆结构：文本正前方回格删除相邻结构', latex(), 'x');
 
+// 在结构内部的必填格子里插入顶标、再把顶标回格掉：外层格子的方框要保留。
+app.clear_formula();
+app.insert_template('integral');
+let integrandIntegral = app.rootSlot.items[1];
+app._set_active(integrandIntegral.body, 0, 0);
+app.insert_template('hat');
+app._set_active(integrandIntegral.body.items[1].body, 0, 0);
+app._on_backspace();
+check('拆结构：被积函数里的顶标回格后保留被积函数方框', latex(), '\\int_{□}^{□} □\\,\\mathrm{d}□');
+check('拆结构：被积函数回格后仍是 4 个方框', run('countPlaceholders(app.rootSlot)'), 4);
+
+app.clear_formula();
+app.insert_template('sum');
+let bodySum = app.rootSlot.items[1];
+app._set_active(bodySum.body, 0, 0);
+app.insert_template('hat');
+app._set_active(bodySum.body.items[1].body, 0, 0);
+app._on_backspace();
+check('拆结构：求和项里的顶标回格后保留求和项方框', latex(), '\\sum_{□}^{□} □');
+
+app.clear_formula();
+app.insert_template('derivative');
+let numDerivative = app.rootSlot.items[1];
+app._set_active(numDerivative.numerator, 1, 0);
+app.insert_template('hat');
+app._set_active(numDerivative.numerator.items[2].body, 0, 0);
+app._on_backspace();
+check('拆结构：微分分子里的顶标回格后保留分子方框', latex(), '\\frac{\\mathrm{d}□}{\\mathrm{d}□}');
+
+app.clear_formula();
+app.insert_matrix(2, 2);
+app.insert_template('hat');
+let hatMatrix = app.rootSlot.items[1];
+app._set_active(hatMatrix.rows[0][0].items[1].body, 0, 0);
+app._on_backspace();
+check('拆结构：矩阵单元格里的顶标回格后保留单元格方框', run('countPlaceholders(app.rootSlot)'), 4);
+
+// 同一规则的其他入口：选中顶标后 Delete、或在顶标右侧的隐藏位置回格。
+app.clear_formula();
+app.insert_template('integral');
+let selectIntegral = app.rootSlot.items[1];
+app._set_active(selectIntegral.body, 0, 0);
+app.insert_template('hat');
+render();
+const unwrapSegs = app._collect_segments();
+const hatSeg = unwrapSegs.find((segment) => segment.item.kind === 'accent');
+app._collapse_selection();
+app.selectionSegments = unwrapSegs;
+app.selectionAnchor = [unwrapSegs.indexOf(hatSeg), 0];
+app.selectionFocus = [unwrapSegs.indexOf(hatSeg), 0];
+app._on_delete();
+check('拆结构：Delete 选中顶标后保留被积函数方框', latex(), '\\int_{□}^{□} □\\,\\mathrm{d}□');
+
+app.clear_formula();
+app.insert_template('integral');
+let rightIntegral = app.rootSlot.items[1];
+app._set_active(rightIntegral.body, 0, 0);
+app.insert_template('hat');
+app._set_active(rightIntegral.body, 2, 0);
+app._on_backspace();
+check('拆结构：顶标右侧隐藏位置回格后保留被积函数方框', latex(), '\\int_{□}^{□} □\\,\\mathrm{d}□');
+
+// 同时选中分子和分母的内容再整体删除/替换：两个必填格子的方框都要回来。
+function selectNumeratorAndDenominator() {
+  render();
+  const segments = app._collect_segments();
+  const numeratorSegment = segments.find((s) => s.item.kind === 'text' && s.item.text === 'a');
+  const denominatorSegment = segments.find((s) => s.item.kind === 'text' && s.item.text === 'b');
+  app._collapse_selection();
+  app.selectionSegments = segments;
+  app.selectionAnchor = [segments.indexOf(numeratorSegment), 0];
+  app.selectionFocus = [segments.indexOf(denominatorSegment), Array.from(denominatorSegment.item.text).length];
+}
+
+app.clear_formula();
+app.insert_template('fraction');
+app._insert_text('a');
+app._move_selection(1);
+app._insert_text('b');
+selectNumeratorAndDenominator();
+app.insert_template('sqrt');
+check('拆结构：整体替换分子分母后分母方框仍保留', latex(), '\\frac{\\sqrt{ab}}{□}');
+
+app.clear_formula();
+app.insert_template('fraction');
+app._insert_text('a');
+app._move_selection(1);
+app._insert_text('b');
+selectNumeratorAndDenominator();
+app._on_delete();
+check('拆结构：整体删除分子分母后两个方框都保留', latex(), '\\frac{□}{□}');
+
 // -- 14. 文本内删字符 --------------------------------------------------------
 app.clear_formula();
 app.insert_template('fraction');

@@ -954,7 +954,7 @@ class EditorApp {
     const plan = planStructureUnwrap(this.activeSlot, this.activeIndex, this.caret, slotParents(this.rootSlot));
     if (plan === null) return false;
     this._push_undo();
-    const applied = applyStructureUnwrap(plan);
+    const applied = applyStructureUnwrap(plan, this.rootSlot);
     const parentSlot = applied[0];
     const start = applied[1];
     const count = applied[2];
