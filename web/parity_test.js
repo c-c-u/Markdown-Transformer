@@ -494,6 +494,48 @@ app._set_active(app.rootSlot, 0, 0);
 app._on_delete();
 check('删除：结构左侧 Delete 整体删除', latex(), '');
 
+// 回格时前方没有可删内容（光标不在算符里）：先左移一步（像按 ←）再删。
+app.clear_formula();
+app._insert_text('a');
+render();
+const edgeHit = app.hitAreas.find((hit) => hit.kind === 'text-edge-right');
+app._on_canvas_drag_start({ x: (edgeHit.x1 + edgeHit.x2) / 2, y: (edgeHit.y1 + edgeHit.y2) / 2 });
+app._on_canvas_drag_end({ x: (edgeHit.x1 + edgeHit.x2) / 2, y: (edgeHit.y1 + edgeHit.y2) / 2 });
+check('回格前移：文本右边缘新增输入位置', run('app._active_item().kind'), 'placeholder');
+app._on_backspace();
+check('回格前移：前方无内容时左移一步并删除', latex(), '');
+
+// 算符内部不触发这条规则：求和项文本后面的输入位置回格既不删内容也不移动光标。
+app.clear_formula();
+app.insert_template('sum');
+for (const value of ['i=1', 'n', 'x']) {
+  app._insert_text(value);
+  app._move_selection(1);
+}
+render();
+const innerSum = app.rootSlot.items[1];
+const bodyEdgeHit = app.hitAreas.find(
+  (hit) => hit.kind === 'text-edge-right' && hit.slot === innerSum.body,
+);
+app._on_canvas_drag_start({ x: (bodyEdgeHit.x1 + bodyEdgeHit.x2) / 2, y: (bodyEdgeHit.y1 + bodyEdgeHit.y2) / 2 });
+app._on_canvas_drag_end({ x: (bodyEdgeHit.x1 + bodyEdgeHit.x2) / 2, y: (bodyEdgeHit.y1 + bodyEdgeHit.y2) / 2 });
+const innerBefore = [app.activeIndex, app.caret];
+app._on_backspace();
+check('回格前移：算符内部不左移也不删内容', latex(), '\\sum_{i=1}^{n} x');
+checkTrue(
+  '回格前移：算符内部光标不移动',
+  app.activeIndex === innerBefore[0] && app.caret === innerBefore[1],
+  [app.activeIndex, app.caret, innerBefore],
+);
+
+// 已经在公式最前面：左移没有发生，回格不删任何内容。
+app.clear_formula();
+app._insert_text('a');
+render();
+app._set_active(app.rootSlot, 0, 0);
+app._on_backspace();
+check('回格前移：公式最前面不移动也不删除', latex(), 'a');
+
 // -- 13. 格位最前方回格：拆整个算符 ------------------------------------------
 app.clear_formula();
 app.insert_template('sum');

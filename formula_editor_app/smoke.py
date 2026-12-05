@@ -468,6 +468,53 @@ class SmokeTestMixin:
         self._on_delete()
         assert self._latex() == "", "delete should remove the whole structure"
 
+        # 回格时前方没有可删内容（光标不在算符里）：先左移一步（像按 ←）再删。
+        self.clear_formula()
+        self._insert_text("a")
+        self._render()
+        edge = next(hit for hit in self._hit_areas if hit.kind == "text-edge-right")
+        x = int((edge.x1 + edge.x2) / 2)
+        y = int((edge.y1 + edge.y2) / 2)
+        self._on_canvas_drag_start(SimpleNamespace(x=x, y=y))
+        self._on_canvas_drag_end(SimpleNamespace(x=x, y=y))
+        assert isinstance(self._active_item(), Placeholder)
+        self._on_backspace()
+        assert self._latex() == "", (
+            "backspace with nothing in front should move left once and delete"
+        )
+
+        # 算符内部不触发这条规则：求和项文本后面的输入位置回格既不删内容也不移动光标。
+        self.clear_formula()
+        self.insert_template("sum")
+        for value in ("i=1", "n", "x"):
+            self._insert_text(value)
+            self._move_selection(1)
+        self._render()
+        sum_node = self.root_slot.items[1]
+        body_edge = next(
+            hit
+            for hit in self._hit_areas
+            if hit.kind == "text-edge-right" and hit.slot is sum_node.body
+        )
+        x = int((body_edge.x1 + body_edge.x2) / 2)
+        y = int((body_edge.y1 + body_edge.y2) / 2)
+        self._on_canvas_drag_start(SimpleNamespace(x=x, y=y))
+        self._on_canvas_drag_end(SimpleNamespace(x=x, y=y))
+        position_before = (self.active_index, self.caret)
+        self._on_backspace()
+        assert self._latex() == r"\sum_{i=1}^{n} x", self._latex()
+        assert (self.active_index, self.caret) == position_before, (
+            "inside an operator a no-op backspace must not move the caret"
+        )
+
+        # 已经在公式最前面：左移没有发生，回格不删任何内容。
+        self.clear_formula()
+        self._insert_text("a")
+        self._render()
+        self._set_active(self.root_slot, 0, 0)
+        self._on_backspace()
+        assert self._latex() == "a", "backspace at the very start must not move or delete"
+
 
     def _smoke_unwrap_at_slot_front(self) -> None:
         # 在算符任意格位最前方按回格：整个算符删除，并用该格位的内容替换。

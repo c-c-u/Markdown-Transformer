@@ -1196,9 +1196,30 @@ class FormulaEditorApp(LayoutEngine, PreviewMixin, SmokeTestMixin, UIBuilderMixi
     def _on_backspace(self, _event: Optional[tk.Event] = None) -> str:
         if self._delete_selected():
             return "break"
-        self._remove_at_caret(backward=True)
+        if not self._remove_at_caret(backward=True):
+            # 光标前方没有可删内容：像按一次 ← 那样左移一步（可跨结构）后再删一次。
+            self._backspace_after_move_left()
         self.canvas.focus_set()
         return "break"
+
+
+    def _backspace_after_move_left(self) -> bool:
+        """回格时前方没有可删内容：光标左移一步（可跨结构）后重试一次删除。
+
+        只在光标不在算符内部时生效：算符内部的「前方不可删」要交给「格位最
+        前方拆掉整个算符」「删除相邻结构」这些规则处理，不能被左移抢先。
+        返回是否真的删掉了内容。
+        """
+        if self.active_slot is None:
+            return False
+        if id(self.active_slot) in slot_parents(self.root_slot):
+            return False
+        before = (id(self.active_slot), self.active_index, self.caret)
+        self._move_caret(-1)
+        if (id(self.active_slot), self.active_index, self.caret) == before:
+            # 已经是公式最前面，左移没有发生：不再重试删除。
+            return False
+        return self._remove_at_caret(backward=True)
 
 
     def _on_delete(self, _event: Optional[tk.Event] = None) -> str:
