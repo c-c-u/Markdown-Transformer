@@ -71,8 +71,11 @@
 - 网页版没有 matplotlib mathtext 的限制，但行为要对齐桌面版：修改 `model.py` / `app.py` 的编辑规则后，必须同步 `web/src/model.js` / `controller.js`，并跑 `parity_test.js` 验证。
 
 ## 修改新功能时要动的所有位置
-（引用 README §「添加新功能时的修改位置」：新符号 2 处、新顶标 4 处）
 新结构要动：`model.py`（节点 dataclass + `Element` 联合 + `child_slots()` + 工厂与 `make_template` + `serialize_item()` + `main_slot()`，多行结构再补 `vertical_slot_neighbors()`）、`latex_parse.py`（对应的 `parse_*` 分支，否则源码框导不回来）、`layout.py`（`_STRUCTURE_LAYOUT` 分派表 + `_layout_*`）、`config.py`（`TEMPLATE_LABELS` 与面板分组）、`ui.py`（按钮 / 菜单入口），以及 `web/src/` 的四个同名文件。
+
+新符号 2 处：`config.SYMBOL_LATEX` 补 `字形: LaTeX 命令`，再把字形加进 `SYMBOL_GROUPS` 对应分类（长分类可写成 `(子菜单名, 符号元组)` 收进级联子菜单）；`SYMBOL_FONT_CHARS` / `PLAIN_OPERATOR_CHARS` 由符号表自动派生，不用手改。
+
+新顶标 4 处：`config.ACCENT_LATEX`（导出命令）、`layout.LayoutEngine.ACCENT_GLYPHS`（画布字形，空串表示画横线）、`config.TEMPLATE_LABELS`（状态栏名称）、`config.TEMPLATE_GROUPS` 的「顶标」菜单。
 
 ## 文档同步
 改AI需要知晓的内容后更新此文档；README 只保留面向用户的操作说明与示例。中文 UTF-8。
