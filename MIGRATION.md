@@ -401,7 +401,8 @@ Tk 里靠 `canvas.focus_set()` 抢键盘焦点；web 里键盘事件挂在 `wind
 
 | 路径 | 说明 |
 | --- | --- |
-| `web/formula_editor.html` | 单文件成品，双击打开，离线可用（KaTeX 缺省时回退源码） |
+| `web/formula_editor.html` | 单文件成品，双击打开，离线可用（KaTeX 脚本与字体已内联，断网也能渲染预览） |
+| `web/vendor/katex/` | KaTeX 0.16.11 的 dist 资产（`katex.min.js` / `katex.min.css` / `fonts/*.woff2`），构建时内联进单文件 |
 | `web/src/config.js` … `ui.js` | 分模块源码，与 Python 版一一对应，函数名保持一致 |
 | `web/index.template.html` | 页面骨架与样式，`build.mjs` 把 JS 内联进去 |
 | `web/build.mjs` | 构建：`node web/build.mjs` |
@@ -409,7 +410,7 @@ Tk 里靠 `canvas.focus_set()` 抢键盘焦点；web 里键盘事件挂在 `wind
 | `web/dom_test.js` | 假 DOM 执行 `bootUI()`，验证工具栏/菜单/画布事件/复制装配 |
 
 **与桌面版的差异**：
-- 预览：桌面版 mathtext + 矩阵自绘；网页版统一用 KaTeX，矩阵直接渲染（`pmatrix` 受支持），离线回退源码。
+- 预览：桌面版 mathtext + 矩阵自绘；网页版统一用 KaTeX，矩阵直接渲染（`pmatrix` 受支持），KaTeX 已内联因此离线也能渲染（`--no-katex` 瘦身构建才回退源码）。
 - 剪贴板：`navigator.clipboard` 优先，失败回退 `execCommand('copy')`（`file://` 下更稳）。
 - 中文输入：监听 `compositionstart/compositionend`，合成结束后整段插入。
 - 画布尺寸：`window.innerHeight` 替代窗口高度，`devicePixelRatio` 缩放；布局坐标体系不变。

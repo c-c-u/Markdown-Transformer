@@ -113,6 +113,8 @@
   }
   #toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
 </style>
+<!-- KaTeX 样式与字体（构建时内联，字体已转 data URI，保证单文件离线可用） -->
+<style id="katex-style">/*__KATEX_CSS__*/</style>
 </head>
 <body>
 <div class="app">
@@ -163,13 +165,14 @@
 
   <div class="status-bar">
     <span class="status-text muted" id="status"></span>
-    <span>单文件网页版 · 无需安装</span>
+    <span id="offline-note">单文件网页版 · 无需安装</span>
   </div>
 </div>
 
 <div id="toast"></div>
 
-<script>
+<script id="katex-js">/*__KATEX_JS__*/</script>
+<script id="app-js">
 /*__APP_JS__*/
 </script>
 </body>

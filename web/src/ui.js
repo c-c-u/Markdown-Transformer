@@ -1,5 +1,6 @@
 /* 网页外壳：DOM 界面、画布事件、KaTeX 预览与剪贴板（对应 ui.py + preview.py + clipboard.py）。
- * 由 build.mjs 与其余源码一起内联进单个 HTML 文件。 */
+ * KaTeX 默认随构建内联进单文件（离线可用）；只有瘦身构建（node web/build.mjs --no-katex）
+ * 才退回去 CDN 加载。由 build.mjs 与其余源码一起内联进单个 HTML 文件。 */
 'use strict';
 
 function showToast(title, message) {
@@ -11,8 +12,18 @@ function showToast(title, message) {
   showToast._timer = setTimeout(() => toast.classList.remove('show'), 4200);
 }
 
+/** 内联 KaTeX 校验：window.__KATEX_INLINE__ 由 build.mjs 在 katex.min.js 末尾写入版本号。 */
+function katexInlineVersion() {
+  const value = typeof window !== 'undefined' ? window.__KATEX_INLINE__ : null;
+  if (typeof value === 'string' && value) return value;
+  return value ? 'unknown' : '';
+}
+
+/** 确保渲染器就绪：内联副本优先，没有内联才回退到 CDN。 */
 function ensureKatex() {
   if (window.katex) return;
+  // 内联副本已随页面加载：即便解析失败也不再去拉 CDN（离线场景下请求只会更慢）。
+  if (katexInlineVersion()) return;
   if (!document.querySelector('link[data-katex]')) {
     const link = document.createElement('link');
     link.rel = 'stylesheet';
@@ -436,6 +447,14 @@ function bootUI() {
   }
 
   ensureKatex();
+  // 内联副本可用时明确告诉用户预览不需要联网。
+  const offlineNote = document.getElementById('offline-note');
+  if (offlineNote) {
+    const version = katexInlineVersion();
+    offlineNote.textContent = version
+      ? '单文件网页版 · 内置 KaTeX' + (version === 'unknown' ? '' : ' ' + version) + ' · 离线可用'
+      : '单文件网页版 · 无需安装';
+  }
   app.start();
   app._render_canvas();
 
@@ -444,7 +463,7 @@ function bootUI() {
   window.__editorHost = host;
 }
 
-/** 渲染预览区：KaTeX 可用时渲染公式，否则回退成源码（离线可用）。 */
+/** 渲染预览区：优先用 KaTeX（内联或 CDN），都不可用时回退成源码（离线也至少能看到代码）。 */
 function renderPreviewInto(host, latex, message) {
   const previewEl = document.getElementById('preview');
   previewEl.innerHTML = '';
@@ -468,7 +487,7 @@ function renderPreviewInto(host, latex, message) {
   if (window.katex) {
     try {
       window.katex.render(latex, previewEl, { displayMode: true, throwOnError: false });
-      host.lastPreview = { latex: latex, message: '', rendered: true };
+      host.lastPreview = { latex: latex, message: '', rendered: true, engine: 'katex' };
       return;
     } catch (err) {
       // 落到源码回退
@@ -476,7 +495,9 @@ function renderPreviewInto(host, latex, message) {
   }
   const note = document.createElement('div');
   note.className = 'preview-msg';
-  note.textContent = '未加载 KaTeX，显示 LaTeX 源码：';
+  note.textContent = katexInlineVersion()
+    ? '渲染器未就绪，显示 LaTeX 源码：'
+    : '未加载 KaTeX，显示 LaTeX 源码：';
   const pre = document.createElement('pre');
   pre.className = 'preview-fallback';
   pre.textContent = latex;

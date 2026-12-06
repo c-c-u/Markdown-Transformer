@@ -35,7 +35,7 @@
 
 1. 下载单文件：[`web/formula_editor.html`](https://github.com/c-c-u/Markdown-Transformer/blob/main/web/formula_editor.html)（页面上点 **Download raw file**）。
 2. 双击用 Chrome / Edge 打开即可使用，不需要服务器，也不需要 Python。
-3. 预览使用 [KaTeX](https://katex.org/)（从 CDN 加载）；离线时预览区回退为显示 LaTeX 源码，编辑与复制 Markdown 都不受影响。
+3. 预览使用 [KaTeX](https://katex.org/)，已随单文件一起打包（脚本与字体都内联，字体转成 data URI），**断网也能渲染预览**；不需要 CDN，也不需要联网。
 
 > 网页版是桌面版的完整移植：求和、积分、微分、分式、角标、顶标、开方、矩阵 / 向量、全部符号分组、拖动选择、撤销 / 重做、源码框双向编辑都一致。
 
@@ -93,7 +93,7 @@ C:\Conda\envs\transcript\python.exe -m formula_editor_app      # 包入口
 2. 依次填写 `a` `b` `c` `d` → `\begin{pmatrix} a & b \\ c & d \end{pmatrix}`。
 3. 「向量 → 3 × 1 列向量」同理；单元格里可以继续插入角标、分式、根号等结构。
 
-> **矩阵预览说明**：matplotlib mathtext 不支持 `pmatrix` 环境，因此含矩阵 / 向量的公式在桌面版会自动改用与画布相同的自绘布局来预览；复制出的 Markdown 仍是标准 `pmatrix`，在 GitHub / Typora / Obsidian 里能正常渲染。网页版预览用 KaTeX，可以直接渲染矩阵。
+> **矩阵预览说明**：matplotlib mathtext 不支持 `pmatrix` 环境，因此含矩阵 / 向量的公式在桌面版会自动改用与画布相同的自绘布局来预览；复制出的 Markdown 仍是标准 `pmatrix`，在 GitHub / Typora / Obsidian 里能正常渲染。网页版预览用内联的 KaTeX，可以直接渲染矩阵。
 
 ## 界面速览
 
@@ -235,7 +235,7 @@ C:\Conda\envs\transcript\python.exe -m formula_editor_app      # 包入口
 会规范化：以画布的规范形式为准，例如 `x^2` 变成 `{x}^{2}`，`dx` 补成 `\mathrm{d}x`，`\cdot` 两侧空格被吸收。只保证「编辑器导出的规范源码往返一次一字不差」，手写的宽容写法首次应用后会被规范化。
 
 **网页版能离线用吗？**
-可以，编辑、源码、复制都靠本地 JS。只有预览依赖 KaTeX CDN，离线时预览区会显示 LaTeX 源码作为回退。
+能，完全离线可用：编辑、源码、复制都靠本地 JS，预览用的 KaTeX（脚本 + 全部 woff2 字体）已经内联进 `web/formula_editor.html`，双击打开不发起任何网络请求。只有自己用 `node web/build.mjs --no-katex` 生成的瘦身版才走 CDN。
 
 **支持 macOS / Linux 吗？**
 画布和编辑逻辑是纯 Python + Tkinter，不依赖 Windows；桌面版主要在 Windows 上验证，剪贴板非 Windows 时会回退到 Tk 自带的实现。网页版只要有现代桌面浏览器即可。
@@ -262,13 +262,14 @@ C:\Conda\envs\transcript\python.exe -m formula_editor_app      # 包入口
 formula_editor.py            # 启动入口
 formula_editor_app/          # 桌面版：config / model / latex_parse / layout / preview / ui / app / smoke
 web/                         # 网页版：src/*.js 分模块源码 + build.mjs 内联生成单文件产物
-  formula_editor.html        # 交付物（单文件，双击即用）
+  formula_editor.html        # 交付物（单文件，双击即用，KaTeX 已内联，离线可预览）
+  vendor/katex/              # KaTeX 0.16.11 的 dist 资产（分发用，构建时内联）
 mre_repo/                    # 回格方向 bug 的最小可复现实例
 ```
 
 - 桌面版冒烟测试：`python formula_editor.py --smoke-test`（预期输出 `SMOKE TEST PASSED`）
-- 网页版构建：`node web/build.mjs` → 生成 `web/formula_editor.html`
-- 网页版测试：`node web/parity_test.js`（逻辑与 `smoke.py` 等价）、`node web/dom_test.js`（界面装配）
+- 网页版构建：`node web/build.mjs` → 生成 `web/formula_editor.html`（约 800 KB，含内联 KaTeX；`--no-katex` 可生成 170 KB 瘦身版，预览改走 CDN）
+- 网页版测试：`node web/parity_test.js`（逻辑与 `smoke.py` 等价）、`node web/dom_test.js`（界面装配 + 离线 KaTeX 渲染）
 
 改动编辑规则时，桌面版与网页版需要同步修改并跑两边测试；新增结构 / 符号的完整改动清单见 [`AGENTS.md`](AGENTS.md)。
 

@@ -1,5 +1,5 @@
 /* DOM 级冒烟测试：用假 DOM 真正执行 ui.js 的 bootUI()，
- * 验证工具栏/菜单/画布事件/复制按钮等装配能跑通。
+ * 验证工具栏/菜单/画布事件/复制按钮等装配能跑通，并确认 KaTeX 已内联进产物、离线可渲染。
  * 用法：node web/dom_test.js
  */
 'use strict';
@@ -10,7 +10,12 @@ const vm = require('vm');
 
 const htmlPath = path.join(__dirname, 'formula_editor.html');
 const html = fs.readFileSync(htmlPath, 'utf8');
-const script = html.match(/<script>([\s\S]*)<\/script>/)[1];
+const appMatch = html.match(/<script id="app-js">([\s\S]*?)<\/script>/);
+if (!appMatch) {
+  console.error('产物里找不到 <script id="app-js">，请先运行 node web/build.mjs');
+  process.exit(1);
+}
+const script = appMatch[1];
 
 // -- 假 DOM -----------------------------------------------------------------
 const allCreated = [];
@@ -41,6 +46,12 @@ class FakeElement {
   appendChild(child) { child.parentNode = this; this.children.push(child); return child; }
   append(...items) { for (const item of items) this.appendChild(item); }
   removeChild(child) { this.children = this.children.filter((c) => c !== child); }
+  insertBefore(child, ref) {
+    const index = this.children.indexOf(ref);
+    child.parentNode = this;
+    if (index < 0) this.children.push(child); else this.children.splice(index, 0, child);
+    return child;
+  }
   addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); }
   removeEventListener() {}
   fire(type, event) {
@@ -97,7 +108,7 @@ const canvas = Object.assign(new FakeElement('canvas'), {
 allCreated.push(canvas);
 
 const byId = {};
-for (const id of ['toolbar', 'symbols', 'categories', 'status', 'canvas-status', 'markdown', 'preview', 'copy', 'toast']) {
+for (const id of ['toolbar', 'symbols', 'categories', 'status', 'canvas-status', 'markdown', 'preview', 'copy', 'toast', 'offline-note']) {
   byId[id] = new FakeElement(id === 'copy' ? 'button' : 'div');
   allCreated.push(byId[id]);
 }
@@ -105,8 +116,12 @@ byId.canvas = canvas;
 
 const document = {
   readyState: 'complete',
+  compatMode: 'CSS1Compat',
+  documentElement: new FakeElement('html'),
   getElementById(id) { return byId[id] || null; },
   createElement(tag) { const el = tag === 'canvas' ? canvas : new FakeElement(tag); if (el !== canvas) allCreated.push(el); return el; },
+  // KaTeX 的 DOM 渲染分支走 createElementNS。
+  createElementNS(namespace, tag) { const el = new FakeElement(tag); allCreated.push(el); return el; },
   createTextNode(text) { return { textContent: text }; },
   querySelectorAll(selector) {
     if (selector === '.dropdown-panel') {
@@ -152,7 +167,6 @@ const sandbox = {
 sandbox.globalThis = sandbox;
 
 const context = vm.createContext(sandbox);
-vm.runInContext(script, context, { filename: 'formula_editor.html' });
 
 // -- 断言工具 ---------------------------------------------------------------
 let failed = 0;
@@ -174,6 +188,63 @@ function checkTrue(name, actual, detail) {
   }
 }
 
+// -- 0. 内联 KaTeX：产物里必须是自带样式的离线副本 -----------------------------
+const katexCss = (html.match(/<style id="katex-style">([\s\S]*?)<\/style>/) || ['', ''])[1];
+const katexScript = (html.match(/<script id="katex-js">([\s\S]*?)<\/script>/) || ['', ''])[1];
+
+checkTrue('内联：KaTeX 样式已注入', katexCss.length > 2000, katexCss.length);
+check('内联：woff2 字体全部转成 data URI', (katexCss.match(/data:font\/woff2;base64,/g) || []).length, 20);
+checkTrue('内联：样式不再引用外部字体', !/url\(fonts\//.test(katexCss));
+checkTrue('内联：KaTeX 脚本已注入', katexScript.length > 100000, katexScript.length);
+checkTrue('内联：脚本写入了内联版本标记', /window\.__KATEX_INLINE__/.test(katexScript));
+
+// 字体 base64 没被截断：woff2 魔数必须是 wOF2
+const firstFontB64 = (/data:font\/woff2;base64,([A-Za-z0-9+/=]+)/.exec(katexCss) || [])[1] || '';
+check('内联：字体数据是有效 woff2', Buffer.from(firstFontB64, 'base64').slice(0, 4).toString('latin1'), 'wOF2');
+
+// 在假 DOM 里真正跑一遍内联的 KaTeX，确认离线也能渲染。
+const quiet = { log() {}, warn() {}, error() {}, info() {} };
+const katexSandbox = {
+  console: quiet,
+  document,
+  navigator: { userAgent: 'node-test' },
+  setTimeout,
+  clearTimeout,
+};
+katexSandbox.window = katexSandbox;
+katexSandbox.self = katexSandbox;
+katexSandbox.globalThis = katexSandbox;
+vm.runInContext(katexScript, vm.createContext(katexSandbox), { filename: 'katex.inline.js' });
+const katex = katexSandbox.katex;
+checkTrue('内联：KaTeX 可在离线环境加载', !!katex && typeof katex.renderToString === 'function');
+check('内联：版本标记与 KaTeX 版本一致', katexSandbox.__KATEX_INLINE__, katex && katex.version);
+
+if (katex) {
+  for (const [tex, label] of [
+    ['\\sum_{i=1}^{n} i^2', '求和'],
+    ['\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}', '矩阵'],
+    ['\\sqrt[3]{x}', 'n 次根'],
+    ['\\frac{dx}{dy}', '微分'],
+    ['\\widehat{ab}', '顶标'],
+  ]) {
+    let markup = '';
+    try {
+      markup = katex.renderToString(tex, { displayMode: true, throwOnError: false });
+    } catch (err) {
+      markup = '';
+    }
+    checkTrue('内联：离线渲染「' + label + '」', markup.includes('class="katex') && markup.length > 200, markup.length);
+  }
+}
+
+// 把内联副本交给网页外壳：等价于浏览器里页面自带 KaTeX 的情形。
+if (katex) {
+  sandbox.window.katex = katex;
+  sandbox.window.__KATEX_INLINE__ = katexSandbox.__KATEX_INLINE__;
+}
+
+vm.runInContext(script, context, { filename: 'formula_editor.html' });
+
 const findButtonByText = (text) => queryAll(null, (el) => el.tagName === 'BUTTON' && el.textContent === text)[0] || null;
 
 // -- 1. 启动 -----------------------------------------------------------------
@@ -185,6 +256,7 @@ checkTrue('启动：画布有绘制内容', drawnTexts.length >= 0);
 checkTrue('启动：构建了结构按钮', !!findButtonByText('∑ 求和'));
 checkTrue('启动：构建了符号按钮', !!findButtonByText('·'));
 checkTrue('启动：构建了撤销按钮', !!findButtonByText('撤销'));
+check('启动：状态栏标明内置 KaTeX', byId['offline-note'].textContent, '单文件网页版 · 内置 KaTeX ' + (katex ? katex.version : '') + ' · 离线可用');
 
 // -- 2. 结构下拉菜单 ---------------------------------------------------------
 const dropdownLedger = queryAll(null, (el) => el.tagName === 'BUTTON' && el.parentNode
@@ -262,6 +334,18 @@ const settle = () => { if (typeof setImmediate === 'function') return new Promis
 
   canvasEl.fire('keydown', key('3'));
   check('鼠标：方框输入后得到内容', runLaTeX(), '\\sqrt{3}');
+
+  // -- 6.5 预览：直接用内联 KaTeX 渲染，不需要网络 ---------------------------
+  app._update_output_preview();
+  const katexNodes = [];
+  walk(byId.preview, (node) => {
+    if (typeof node.className === 'string' && node.className.split(/\s+/).includes('katex')) katexNodes.push(node);
+  });
+  checkTrue(
+    '预览：内联 KaTeX 渲染出节点',
+    katexNodes.length >= 1 && host.lastPreview.engine === 'katex',
+    { nodes: katexNodes.length, lastPreview: host.lastPreview },
+  );
 
   // -- 7. 复制按钮 -----------------------------------------------------------
   const copyButton = byId.copy;

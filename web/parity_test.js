@@ -10,8 +10,9 @@ const vm = require('vm');
 
 const htmlPath = path.join(__dirname, 'formula_editor.html');
 const html = fs.readFileSync(htmlPath, 'utf8');
-const script = html.match(/<script>([\s\S]*)<\/script>/);
-if (!script) { console.error('找不到内联脚本'); process.exit(1); }
+// 单文件产物里现在有两段内联脚本（内联 KaTeX + 应用代码），只取应用那段。
+const script = html.match(/<script id="app-js">([\s\S]*?)<\/script>/);
+if (!script) { console.error('找不到内联脚本（<script id="app-js">）'); process.exit(1); }
 
 // -- 假浏览器环境 -----------------------------------------------------------
 const drawnTexts = [];

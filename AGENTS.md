@@ -9,8 +9,8 @@
 
 - 启动：运行 `formula_editor.py`
 - 冒烟测试：加上 `--smoke-test`
-- 网页版构建：`node web/build.mjs`（生成 `web/formula_editor.html`，单文件、双击打开）
-- 网页版测试：`node web/parity_test.js`（逻辑与 `smoke.py` 等价）、`node web/dom_test.js`（界面装配冒烟）
+- 网页版构建：`node web/build.mjs`（生成 `web/formula_editor.html`，单文件、双击打开；默认内联 KaTeX，约 800 KB）；`--no-katex` 生成约 170 KB 瘦身版，预览改走 CDN
+- 网页版测试：`node web/parity_test.js`（逻辑与 `smoke.py` 等价）、`node web/dom_test.js`（界面装配 + 内联 KaTeX 离线渲染冒烟）
 
 ## 硬性约束
 
@@ -67,7 +67,10 @@
 - 源码框在网页版是 `<textarea id="markdown">`：`ui.js` 用 `input` 事件标脏、`blur` / 文档级 capture 阶段 `mousedown` / `Ctrl+Enter` 调 `app.apply_source_edit()`，`Esc` 调 `revertSourceEdit()`；`host.syncMarkdown(source, ready)` 里 `ready` 只决定复制按钮，且 `document.activeElement === markdownEl` 时不回写。
 - `node web/build.mjs` 把 `web/src/*.js` 内联进 `web/index.template.html`，生成单文件 `web/formula_editor.html`；这个产物才是交付物，双击即可用，不需要服务器。
 - 画布字体仍用系统字体 Cambria + Segoe UI Symbol，`layout.js` 的常量与 `layout.py` 一一对应；改布局时两边要一起改。
-- 预览用 KaTeX（CDN 加载，离线时回退显示 LaTeX 源码）；桌面版矩阵预览的自绘分支在网页版不需要，矩阵直接交给 KaTeX。
+- 预览用 KaTeX，**默认随构建内联，不依赖 CDN**：`web/vendor/katex/` 放 KaTeX 0.16.11 的 `katex.min.js` / `katex.min.css` / `fonts/*.woff2`，`build.mjs` 把每个 `@font-face` 的 woff2 换成 `data:font/woff2;base64,…`（丢弃 woff / ttf 备用项），并在 `katex.min.js` 末尾追加 `window.__KATEX_INLINE__ = 版本号`。`ui.js` 的 `ensureKatex()` 见到 `window.katex` 或 `window.__KATEX_INLINE__` 就直接用内联副本，**只有** `--no-katex` 瘦身产物才回退 CDN 加载（`script[data-katex]` 那套逻辑只服务这条路径）。升级 KaTeX 覆盖 `web/vendor/katex/` 里的 dist 资产再构建即可。
+- `dom_test.js` 会从产物里取出内联脚本和字体，在假 DOM 里真正渲染求和 / 矩阵 / n 次根 / 微分 / 顶标，并断言预览区里出现 `.katex` 节点，所以「内联资产损坏」这类问题会直接被测试抓住。
+- 内联脚本都带 id：模板里是 `<style id="katex-style">`、`<script id="katex-js">`、`<script id="app-js">`。两个测试脚本必须按 `id="app-js"` 取应用代码，**不能**再用贪婪的 `<script>([\s\S]*)</script>`（会把内联 KaTeX 也塞进假 DOM 执行）。
+- 桌面版矩阵预览的自绘分支在网页版不需要，矩阵直接交给 KaTeX。
 - 网页版没有 matplotlib mathtext 的限制，但行为要对齐桌面版：修改 `model.py` / `app.py` 的编辑规则后，必须同步 `web/src/model.js` / `controller.js`，并跑 `parity_test.js` 验证。
 
 ## 修改新功能时要动的所有位置
